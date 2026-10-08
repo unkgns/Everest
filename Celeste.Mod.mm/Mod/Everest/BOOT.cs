@@ -95,7 +95,11 @@ namespace Celeste.Mod {
                                 Everest.CompatibilityMode = Enum.Parse<Everest.CompatMode>((string) val);
                                 Console.WriteLine($"Loaded compatibility mode setting: {Everest.CompatibilityMode}");
                             }
-                            if (settings.TryGetValue(nameof(CoreModuleSettings.D3D11UseExclusiveFullscreen), out val))
+                            // The setting is read here, before CoreModuleSettings is loaded, so a stale
+                            // value from a desktop install is filtered by the capability rather than by
+                            // the property getter.
+                            if (Everest.Flags.SupportsExclusiveFullscreen &&
+                                settings.TryGetValue(nameof(CoreModuleSettings.D3D11UseExclusiveFullscreen), out val))
                                 useExclusiveFullscreen = bool.Parse((string) val);
                             if (settings.TryGetValue(nameof(CoreModuleSettings.ColorizedLogging), out val))
                                 coloredLogging = bool.Parse((string) val);
@@ -132,11 +136,23 @@ namespace Celeste.Mod {
                 if (AppDomain.CurrentDomain.GetData("EverestRestart") as bool? ?? false) {
                     // Restart the original process
                     // This is as fast as the old "fast restarts" were
-                    StartCelesteProcess();
+                    if (Everest.Flags.SupportsExternalProcesses) {
+                        StartCelesteProcess();
+                    } else {
+                        Logger.Log(LogLevel.Warn, "BOOT",
+                            $"Restart unsupported on {MonoMod.Utils.PlatformDetection.OS}: relaunching needs an external process; exit and start the game again");
+                    }
                     goto Exit;
                 } else if (Everest.RestartVanilla) {
                     // Start the vanilla process
-                    StartVanilla();
+                    // Conditional branch on purpose: StartVanilla builds Process types, so on a
+                    // platform without process launch it must not be reached at all.
+                    if (Everest.Flags.SupportsExternalProcesses) {
+                        StartVanilla();
+                    } else {
+                        Logger.Log(LogLevel.Warn, "BOOT",
+                            $"Starting vanilla unsupported on {MonoMod.Utils.PlatformDetection.OS}: it launches orig/Celeste.exe as an external process");
+                    }
                     goto Exit;
                 }
             } catch (Exception e) {
@@ -171,6 +187,8 @@ namespace Celeste.Mod {
         [MonoModPatch("RestartViaLauncher")]
         [MonoModReplace]
         private static bool RestartViaSteam() {
+            if (!Everest.Flags.SupportsSteamworks)
+                return false;
             return SteamAPI.RestartAppIfNecessary(new AppId_t(504230));
         }
 
@@ -199,6 +217,14 @@ namespace Celeste.Mod {
 
                 string[] ldPath = Environment.GetEnvironmentVariable(envVar)?.Split(":") ?? Array.Empty<string>();
                 if (!ldPath.Any(path => !string.IsNullOrWhiteSpace(path) && Path.GetFullPath(path) == libPath)) {
+                    if (!Everest.Flags.SupportsExternalProcesses) {
+                        // Cannot relaunch without external processes; export the path in-process instead.
+                        Environment.SetEnvironmentVariable(envVar, $"{libPath}:{Environment.GetEnvironmentVariable(envVar)}");
+                        Logger.Log(LogLevel.Warn, "BOOT",
+                            $"Cannot restart with {envVar} on {MonoMod.Utils.PlatformDetection.OS}: no external process launch; set {envVar} to include {libPath} for this process instead");
+                        return;
+                    }
+
                     Environment.SetEnvironmentVariable(envVar, $"{libPath}:{Environment.GetEnvironmentVariable(envVar)}");
                     Console.WriteLine($"Restarting with {envVar}=\"{Environment.GetEnvironmentVariable(envVar)}\"...");
 
@@ -251,6 +277,12 @@ namespace Celeste.Mod {
         }
 
         public static Process StartCelesteProcess(string gameDir = null, bool clearFNAEnv = true) {
+            if (!Everest.Flags.SupportsExternalProcesses) {
+                // Safety net: every caller is gated, and process creation simply does not exist here.
+                throw new PlatformNotSupportedException(
+                    $"Cannot launch an external process on {MonoMod.Utils.PlatformDetection.OS}");
+            }
+
             gameDir ??= AppContext.BaseDirectory;
 
             Process game = new Process();
@@ -281,6 +313,12 @@ namespace Celeste.Mod {
         }
 
         public static void StartVanilla() {
+            if (!Everest.Flags.SupportsExternalProcesses) {
+                Logger.Log(LogLevel.Warn, "BOOT",
+                    $"Starting vanilla unsupported on {MonoMod.Utils.PlatformDetection.OS}: it launches orig/Celeste.exe as an external process");
+                return;
+            }
+
             // Revert native library path to prevent accidentally messing with vanilla
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && OldPath is not null)
                 Environment.SetEnvironmentVariable("PATH", OldPath);

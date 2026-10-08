@@ -15,6 +15,12 @@ namespace Celeste.Mod {
         private static readonly object splashPipeLock = new();
         public static bool SplashRan { get; private set; }
         public static void RunSplash(string targetRenderer = "") {
+            // EverestSplash runs as a separate helper process; skip it when external processes are unavailable.
+            if (!Everest.Flags.SupportsExternalProcesses) {
+                Logger.Log(LogLevel.Warn, "EverestSplash",
+                    $"Splash screen unsupported on {MonoMod.Utils.PlatformDetection.OS}: it runs as an external process; booting without it");
+                return;
+            }
 
             int currentPid = Environment.ProcessId;
 

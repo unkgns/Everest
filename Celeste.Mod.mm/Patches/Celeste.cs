@@ -7,6 +7,7 @@ using Celeste.Mod.Helpers;
 using Microsoft.Xna.Framework;
 using Monocle;
 using MonoMod;
+using Steamworks;
 using System;
 using System.IO;
 using System.Linq;
@@ -33,6 +34,24 @@ namespace Celeste {
         // Method needs to be created dynamically, since the headless state is only known during MMR
         [PatchCelesteSetHeadlessFlag]
         private static void SetHeadlessFlag() {}
+
+        [MonoModIfFlag("Steamworks")]
+        private static bool SteamRestartIfSupported(AppId_t appId)
+            => Everest.Flags.SupportsSteamworks && SteamAPI.RestartAppIfNecessary(appId);
+
+        [MonoModIfFlag("Steamworks")]
+        private static bool SteamInitIfSupported()
+            => Everest.Flags.SupportsSteamworks && SteamAPI.Init();
+
+        [MonoModIfFlag("Steamworks")]
+        private static void WriteSteamNotFoundIfSupported(string message) {
+            if (Everest.Flags.SupportsSteamworks)
+                ErrorLog.Write(message);
+        }
+
+        [MonoModIfFlag("Steamworks")]
+        private static string SteamGetLanguageIfSupported()
+            => Everest.Flags.SupportsSteamworks ? SteamApps.GetCurrentGameLanguage() : "english";
 
         [PatchCelesteMain]
         public static extern void orig_Main(string[] args);
@@ -203,7 +222,9 @@ namespace Celeste {
             AppDomain.CurrentDomain.UnhandledException += UnhandledExceptionHandler;
 
             // Get the splash up and running asap
-            if (!Everest.Flags.IsHeadless && !args.Contains("--disable-splash") && File.Exists(Path.Combine(".", "EverestSplash", "EverestSplash.dll"))) {
+            // Keep SupportsExternalProcesses in the guard so RunSplash (which references System.Diagnostics.Process)
+            // is never JIT-compiled on platforms without child processes.
+            if (Everest.Flags.SupportsExternalProcesses && !Everest.Flags.IsHeadless && !args.Contains("--disable-splash") && File.Exists(Path.Combine(".", "EverestSplash", "EverestSplash.dll"))) {
                 string targetRenderer = "";
                 for (int i = 0; i < args.Length; i++) { // The splash will use the same renderer as fna
                     if (args[i] == "--graphics" && args.Length > i + 1) {
@@ -425,6 +446,32 @@ namespace MonoMod {
             if (cursor.TryGotoNext(instr => instr.MatchCall("SDL2.SDL", "SDL_GetPlatform"))) {
                 cursor.Next.OpCode = OpCodes.Ldstr;
                 cursor.Next.Operand = "Windows";
+            }
+
+            if (MonoModRule.Flag.Get("Steamworks")) {
+                TypeDefinition t_Celeste = context.Method.DeclaringType;
+                cursor.Index = 0;
+                if (cursor.TryGotoNext(static instr => instr.MatchCall("Steamworks.SteamAPI", "RestartAppIfNecessary")))
+                    cursor.Next.Operand = t_Celeste.FindMethod("System.Boolean SteamRestartIfSupported(Steamworks.AppId_t)")
+                        ?? throw new Exception("Missing SteamRestartIfSupported on patch_Celeste");
+
+                cursor.Index = 0;
+                if (cursor.TryGotoNext(static instr => instr.MatchCall("Steamworks.SteamAPI", "Init")))
+                    cursor.Next.Operand = t_Celeste.FindMethod("System.Boolean SteamInitIfSupported()")
+                        ?? throw new Exception("Missing SteamInitIfSupported on patch_Celeste");
+
+                cursor.Index = 0;
+                if (cursor.TryGotoNext(
+                    static instr => instr.MatchLdstr("Steam not found!"),
+                    static instr => instr.MatchCall("Monocle.ErrorLog", "Write")
+                ))
+                    cursor.Instrs[cursor.Index + 1].Operand = t_Celeste.FindMethod("System.Void WriteSteamNotFoundIfSupported(System.String)")
+                        ?? throw new Exception("Missing WriteSteamNotFoundIfSupported on patch_Celeste");
+
+                cursor.Index = 0;
+                if (cursor.TryGotoNext(static instr => instr.MatchCall("Steamworks.SteamApps", "GetCurrentGameLanguage")))
+                    cursor.Next.Operand = t_Celeste.FindMethod("System.String SteamGetLanguageIfSupported()")
+                        ?? throw new Exception("Missing SteamGetLanguageIfSupported on patch_Celeste");
             }
 
             cursor.Index = 0;
