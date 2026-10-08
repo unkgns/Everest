@@ -34,6 +34,12 @@ namespace Celeste.Mod {
             };
 
             internal static void LoadRichPresenceIcons() {
+                if (!Everest.Flags.SupportsDiscordSDK) {
+                    Logger.Verbose("discord-game-sdk",
+                        $"Skipping Discord rich presence icon list on {MonoMod.Utils.PlatformDetection.OS}: Discord Rich Presence is unavailable here");
+                    return;
+                }
+
                 new Task(() => {
                     JArray list;
                     using (HttpClient hc = new CompressedHttpClient())
@@ -49,6 +55,12 @@ namespace Celeste.Mod {
             public static DiscordSDK CreateInstance() {
                 if (Instance != null) {
                     return Instance;
+                }
+
+                if (!Everest.Flags.SupportsDiscordSDK) {
+                    Logger.Verbose("discord-game-sdk",
+                        $"Skipping Discord Game SDK on {MonoMod.Utils.PlatformDetection.OS}: the native library is not part of the payload, like the web port which has no Discord support at all");
+                    return null;
                 }
 
                 DiscordSDK sdk = new DiscordSDK(Celeste.Instance);
