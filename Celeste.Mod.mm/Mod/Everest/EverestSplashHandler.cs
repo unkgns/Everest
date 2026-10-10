@@ -124,7 +124,35 @@ namespace Celeste.Mod {
         }
 
         private static Task lastFlush;
+
+        private static readonly unsafe delegate* unmanaged[Cdecl]<byte*, void> nativeSplashMessage = ResolveNativeSplash();
+
+        private static unsafe delegate* unmanaged[Cdecl]<byte*, void> ResolveNativeSplash() {
+            if (MonoMod.Utils.PlatformDetection.OS != MonoMod.Utils.OSKind.Horiz)
+                return null;
+            if (!NativeLibrary.TryLoad("yatsu", typeof(EverestSplashHandler).Assembly, null, out IntPtr lib))
+                return null;
+            return NativeLibrary.TryGetExport(lib, "startup_splash_message", out IntPtr fn)
+                ? (delegate* unmanaged[Cdecl]<byte*, void>) fn
+                : null;
+        }
+
+        private static unsafe void SendNativeSplashMessage(string message) {
+            if (nativeSplashMessage == null || message == null)
+                return;
+            IntPtr utf8 = Marshal.StringToCoTaskMemUTF8(message);
+            try {
+                nativeSplashMessage((byte*) utf8);
+            } finally {
+                Marshal.FreeCoTaskMem(utf8);
+            }
+        }
+
         private static void SendMessageToSplash(string message) {
+            if (MonoMod.Utils.PlatformDetection.OS == MonoMod.Utils.OSKind.Horiz) {
+                SendNativeSplashMessage(message);
+                return;
+            }
             lock (splashPipeLock) {
                 if (splashPipeServerStream == null)
                     return; // If the splash never ran, no-op

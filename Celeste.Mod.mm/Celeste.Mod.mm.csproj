@@ -7,6 +7,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>11</LangVersion>
     <ShouldIncludeNativeLua>false</ShouldIncludeNativeLua>
+    <ShouldIncludeEverestSplash Condition="'$(ShouldIncludeEverestSplash)' == ''">true</ShouldIncludeEverestSplash>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -88,11 +89,11 @@
   <ItemGroup>
     <ProjectReference Include="..\DiscordGameSDK\DiscordGameSDK.csproj" />
     <ProjectReference Include="..\NETCoreifier\NETCoreifier.csproj" />
-    <ProjectReference Include="..\EverestSplash\EverestSplash.csproj" /> <!-- Forces correct build dependency order -->
+    <ProjectReference Include="..\EverestSplash\EverestSplash.csproj" Condition="'$(ShouldIncludeEverestSplash)' == 'true'" /> <!-- Forces correct build dependency order -->
     <!-- Ideally EverestSplash would not be copied to the build directory, but that cannot be easily disabled -->
   </ItemGroup>
   
-  <Target Name="CopyEverestSplashFiles" AfterTargets="Publish">
+  <Target Name="CopyEverestSplashFiles" AfterTargets="Publish" Condition="'$(ShouldIncludeEverestSplash)' == 'true'">
     <ItemGroup> <!-- For some reason to use wildcards you have to use a property -->
       <SplashBinaries Include="$(PublishDir)\EverestSplash*;$(PublishDir)\piton-runtime.yaml" />
     </ItemGroup>
