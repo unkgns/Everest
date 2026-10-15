@@ -43,6 +43,15 @@ namespace Celeste.Mod {
         internal static readonly Dictionary<string, EverestModuleAssemblyContext> _ContextsByName = new Dictionary<string, EverestModuleAssemblyContext>();
 
         private static readonly Dictionary<string, AssemblyDefinition> _GlobalAssemblyResolveCache = new Dictionary<string, AssemblyDefinition>();
+        private static readonly Queue<string> _GlobalResolveCacheOrder = new Queue<string>();
+
+        // How many framework definitions the shared cache keeps at once. The entries are read
+        // in memory (no descriptor), so this is a memory bound rather than a descriptor one:
+        // every entry is a full copy of its assembly, and the relink phase resolves them mod
+        // after mod, so an unbounded cache pins the whole framework set for the load. The
+        // working set fits in this many entries, so eviction is rare and a re-read costs one
+        // assembly parse.
+        private const int GlobalResolveCacheLimit = 32;
 
         [ThreadStatic]
         private static Stack<EverestModuleAssemblyContext> _ActiveLocalLoadContexts;
@@ -172,8 +181,241 @@ namespace Celeste.Mod {
         internal void PostBootCleanup() {
             // Clear the assembly resolves caches
             // They are primarily used by the relinker, and as such not needed anymore once the game is running
-            _AssemblyResolveCache.Clear();
-            _LocalResolveCache.Clear();
+            ReleaseResolveCaches();
+            ReleaseGlobalResolveCache();
+        }
+
+        /// <summary>
+        /// Drops the assembly definitions this context resolved, closing the files behind
+        /// them. Clearing the dictionaries is not enough for file-backed definitions: each
+        /// cached AssemblyDefinition keeps its module's file stream - and therefore a
+        /// descriptor - open until it is disposed, and the object stays reachable for as long
+        /// as the dictionary holds it. On a platform with a small descriptor table that is
+        /// part of what made relinking fail after ~58 mods (2026-10-14: the hardware create of
+        /// Mods/Cache/&lt;mod&gt;.dll refusing with 505 of 512 descriptors live). Definitions
+        /// another cache still holds are left alone; see IsHeldOutside.
+        /// </summary>
+        internal void ReleaseResolveCaches() {
+            if (!_releaseLogged) {
+                _releaseLogged = true;
+                Logger.Info("modasmctx", "resolver cache release active (per-mod descriptor disposal)");
+            }
+            DisposeResolveCache(_AssemblyResolveCache);
+            DisposeResolveCache(_LocalResolveCache);
+        }
+
+        private static bool _releaseLogged;
+
+        private void DisposeResolveCache(ConcurrentDictionary<string, AssemblyDefinition> cache) {
+            foreach (KeyValuePair<string, AssemblyDefinition> entry in cache) {
+                AssemblyDefinition asm = entry.Value;
+                if (asm == null || IsHeldOutside(asm, this))
+                    continue;
+                try {
+                    asm.Dispose();
+                } catch {
+                    // A definition that fails to dispose is no reason to stop; the
+                    // descriptor is released when its finalizer eventually runs.
+                }
+            }
+            cache.Clear();
+        }
+
+        /// <summary>
+        /// True while a cache other than <paramref name="except"/> still holds this definition:
+        /// the shared resolve cache, another context's resolve cache (which can still hand the
+        /// definition to MonoMod) or any context's _AssemblyModules (the assemblies that were
+        /// loaded from a mod - disposing those would break the running game). Definitions are
+        /// shared between contexts, so "this context is done with it" is not "nobody needs it".
+        /// </summary>
+        private static bool IsHeldOutside(AssemblyDefinition asm, EverestModuleAssemblyContext except) {
+            if (asm == null)
+                return false;
+
+            lock (_GlobalResolveCacheLock) {
+                foreach (AssemblyDefinition global in _GlobalAssemblyResolveCache.Values)
+                    if (ReferenceEquals(global, asm))
+                        return true;
+            }
+
+            _AllContextsLock.EnterReadLock();
+            try {
+                foreach (EverestModuleAssemblyContext ctx in _AllContexts) {
+                    if (ReferenceEquals(ctx, except))
+                        continue;
+                    if (ctx.Owns(asm))
+                        return true;
+                }
+
+                // The excepted context's loaded modules still count, even though its resolve
+                // caches (the ones being released) are not consulted.
+                foreach (EverestModuleAssemblyContext ctx in _AllContexts)
+                    foreach (ModuleDefinition own in ctx._AssemblyModules.Values)
+                        if (ReferenceEquals(own, asm.MainModule))
+                            return true;
+            } finally {
+                _AllContextsLock.ExitReadLock();
+            }
+
+            return false;
+        }
+
+        private static readonly object _GlobalResolveCacheLock = new object();
+
+        /// <summary>
+        /// Disposes the shared (game / framework) definitions the relinker resolved. The
+        /// relinker needs them while patching, hence this is only called once the game is
+        /// running - but it must be called, or those descriptors live for the whole session.
+        /// </summary>
+        internal static void ReleaseGlobalResolveCache() {
+            // Drop every context's references to them first: handing out a definition that
+            // this method is about to dispose is worse than keeping the descriptor open.
+            //
+            // Snapshot the contexts before releasing: IsLoadedModule below takes this same lock
+            // in read mode, and ReaderWriterLockSlim refuses a recursive read acquisition, so the
+            // lock cannot be held across the release calls.
+            List<EverestModuleAssemblyContext> contexts = SnapshotContexts();
+            foreach (EverestModuleAssemblyContext ctx in contexts)
+                ctx.ReleaseResolveCaches();
+
+            lock (_GlobalResolveCacheLock) {
+                foreach (AssemblyDefinition global in _GlobalAssemblyResolveCache.Values) {
+                    if (global == null)
+                        continue;
+                    if (IsAnyLoadedModule(global))
+                        continue;
+                    try {
+                        global.Dispose();
+                    } catch {
+                    }
+                }
+                _GlobalAssemblyResolveCache.Clear();
+                _GlobalResolveCacheOrder.Clear();
+            }
+        }
+
+        /// <summary>
+        /// A copy of the live contexts, taken under the context lock. Callers that then walk
+        /// contexts must not keep _AllContextsLock held: their work takes it again through
+        /// IsHeldOutside / IsLoadedModule, and this lock does not allow recursion.
+        /// </summary>
+        private static List<EverestModuleAssemblyContext> SnapshotContexts() {
+            _AllContextsLock.EnterReadLock();
+            try {
+                return new List<EverestModuleAssemblyContext>(_AllContexts);
+            } finally {
+                _AllContextsLock.ExitReadLock();
+            }
+        }
+
+        /// <summary>
+        /// True while any cache - the shared one, any context's resolve caches, or any
+        /// context's loaded modules - still owns this definition or module. Callers outside
+        /// those caches (MonoMod's per-mod dependency cache, for instance) check this before
+        /// disposing something, because the relinker shares definitions between mods.
+        /// </summary>
+        internal static bool IsRetained(ModuleDefinition module) {
+            if (module == null)
+                return true;
+
+            lock (_GlobalResolveCacheLock) {
+                foreach (AssemblyDefinition global in _GlobalAssemblyResolveCache.Values)
+                    if (global != null && ReferenceEquals(global.MainModule, module))
+                        return true;
+            }
+
+            _AllContextsLock.EnterReadLock();
+            try {
+                foreach (EverestModuleAssemblyContext ctx in _AllContexts)
+                    if (ctx.Owns(module))
+                        return true;
+            } finally {
+                _AllContextsLock.ExitReadLock();
+            }
+
+            return false;
+        }
+
+        private bool Owns(ModuleDefinition module) {
+            foreach (ModuleDefinition own in _AssemblyModules.Values)
+                if (ReferenceEquals(own, module))
+                    return true;
+            foreach (AssemblyDefinition asm in _AssemblyResolveCache.Values)
+                if (asm != null && ReferenceEquals(asm.MainModule, module))
+                    return true;
+            foreach (AssemblyDefinition asm in _LocalResolveCache.Values)
+                if (asm != null && ReferenceEquals(asm.MainModule, module))
+                    return true;
+            return false;
+        }
+
+        private static bool IsAnyLoadedModule(AssemblyDefinition asm) {
+            return asm != null && IsLoadedModule(asm.MainModule);
+        }
+
+        /// <summary>
+        /// Keeps the shared resolve cache inside its size budget by dropping the oldest entries
+        /// and closing the ones nothing else holds. Must be called with _GlobalResolveCacheLock
+        /// held.
+        /// </summary>
+        private static void TrimGlobalResolveCache() {
+            while (_GlobalAssemblyResolveCache.Count > GlobalResolveCacheLimit && _GlobalResolveCacheOrder.Count > 0) {
+                string oldest = _GlobalResolveCacheOrder.Dequeue();
+
+                // A name can be enqueued more than once; only the last mention is current, so
+                // skip a name that is still queued behind this entry.
+                if (_GlobalResolveCacheOrder.Contains(oldest))
+                    continue;
+
+                if (!_GlobalAssemblyResolveCache.TryGetValue(oldest, out AssemblyDefinition victim))
+                    continue;
+                if (_globalCacheTrims == 0)
+                    Logger.Info("modasmctx", $"global resolve cache at its size cap ({GlobalResolveCacheLimit}); dropping the oldest entries");
+                _globalCacheTrims++;
+                // Evicting is always safe - the definition stays alive while someone else holds
+                // it - but disposing is not: a context that resolved this name still hands the
+                // definition to MonoMod, and a disposed definition throws on the next read. Drop
+                // it from the shared cache either way; only close it when every cache is done
+                // with it.
+                // IsHeldOutside covers the loaded modules too.
+                if (!IsHeldOutside(victim, null)) {
+                    try {
+                        victim?.Dispose();
+                    } catch {
+                    }
+                }
+                _GlobalAssemblyResolveCache.Remove(oldest);
+            }
+        }
+
+        private bool Owns(AssemblyDefinition asm) {
+            foreach (ModuleDefinition own in _AssemblyModules.Values)
+                if (ReferenceEquals(own, asm.MainModule))
+                    return true;
+            foreach (AssemblyDefinition cached in _AssemblyResolveCache.Values)
+                if (ReferenceEquals(cached, asm))
+                    return true;
+            foreach (AssemblyDefinition cached in _LocalResolveCache.Values)
+                if (ReferenceEquals(cached, asm))
+                    return true;
+            return false;
+        }
+
+        private static int _globalCacheTrims;
+
+        internal static int GlobalResolveCacheTrims => _globalCacheTrims;
+
+        private static bool IsLoadedModule(ModuleDefinition module) {
+            _AllContextsLock.EnterReadLock();
+            try {
+                foreach (EverestModuleAssemblyContext ctx in _AllContexts)
+                    foreach (ModuleDefinition own in ctx._AssemblyModules.Values)
+                        if (ReferenceEquals(own, module))
+                            return true;
+            } finally {
+                _AllContextsLock.ExitReadLock();
+            }
+            return false;
         }
 
         /// <summary>
@@ -505,8 +747,19 @@ namespace Celeste.Mod {
             ModuleDefinition mod = null;
             try {
                 // Load the module + assembly
-                // Don't load it directly using the path so that the file on disk isn't locked
-                mod = ModuleDefinition.ReadModule(path);
+                // Don't load it directly using the path so that the file on disk isn't locked.
+                // InMemory copies the file and closes it, so this definition - which lives for
+                // the rest of the session in _AssemblyModules - holds no descriptor. A
+                // file-backed read would hold one per loaded mod for as long as the game runs.
+                // Deferred (not Immediate): reading a module eagerly resolves all of its custom
+                // attributes, which pulls in every type they mention - a large transient working
+                // set on the managed heap, which is the tight resource here (see the arena notes
+                // in notes/port-status.md). The resolver is this context so that anything Cecil
+                // does resolve lazily comes from the caches above instead of a directory scan.
+                mod = ModuleDefinition.ReadModule(path, new ReaderParameters {
+                    InMemory = true,
+                    AssemblyResolver = this,
+                });
                 if (AssemblyLoadBlackList.Contains(mod.Assembly.Name.Name, StringComparer.OrdinalIgnoreCase))
                     throw new Exception($"Attempted load of blacklisted assembly {mod.Assembly.Name} from module '{ModuleMeta.Name}'");
 
@@ -695,7 +948,11 @@ namespace Celeste.Mod {
 
         private AssemblyDefinition ResolveGlobal(AssemblyNameReference asmName) {
             // Try to resolve a global assembly definition
-            if (!_GlobalAssemblyResolveCache.TryGetValue(asmName.Name, out AssemblyDefinition globalAsmDef)) {
+            AssemblyDefinition globalAsmDef;
+            lock (_GlobalResolveCacheLock) {
+                _GlobalAssemblyResolveCache.TryGetValue(asmName.Name, out globalAsmDef);
+            }
+            if (globalAsmDef == null) {
                 // Try to load the global assembly
                 Assembly globalAsm = null;
                 try {
@@ -706,7 +963,18 @@ namespace Celeste.Mod {
                 globalAsmDef = null;
                 if (!string.IsNullOrEmpty(globalAsm?.Location)) {
                     try {
-                        globalAsmDef = ModuleDefinition.ReadModule(globalAsm.Location).Assembly;
+                        // InMemory: the shared cache keeps these definitions for the whole relink
+                        // phase, and one descriptor per framework assembly (System.Runtime,
+                        // System.Private.CoreLib, FNA, ...) is most of what is left over in the
+                        // budget after the per-mod reads are gone. The copies are small (the
+                        // whole framework set is ~32 MB) and are released by PostBootCleanup.
+                        // Deferred, so the read stays lazy and does not resolve custom attributes
+                        // eagerly; the resolver is this context so nested resolutions use the
+                        // caches rather than Cecil's own file-scanning DefaultAssemblyResolver.
+                        globalAsmDef = ModuleDefinition.ReadModule(globalAsm.Location, new ReaderParameters {
+                            InMemory = true,
+                            AssemblyResolver = this,
+                        }).Assembly;
                     } catch (Exception e) {
                         Logger.Warn("modasmctx", $"Failed to resolve global assembly definition '{asmName.FullName}'");
                         Logger.LogDetailed(e);
@@ -714,7 +982,11 @@ namespace Celeste.Mod {
                 }
 
                 // Add to cache
-                _GlobalAssemblyResolveCache.Add(asmName.Name, globalAsmDef);
+                lock (_GlobalResolveCacheLock) {
+                    _GlobalAssemblyResolveCache[asmName.Name] = globalAsmDef;
+                    _GlobalResolveCacheOrder.Enqueue(asmName.Name);
+                    TrimGlobalResolveCache();
+                }
             }
 
             // Check if we can resolve this assembly in another module
