@@ -52,6 +52,19 @@ namespace NETCoreifier {
             }
         }
 
+        /// <summary>
+        /// Reads dependencies into memory rather than keeping their files open. This modder
+        /// runs with SharedDependencies and is disposed with that flag set, so its Dispose
+        /// deliberately drops DependencyCache/DependencyMap without disposing them: every
+        /// module MapDependencies read from disk would hold its descriptor until a finalizer
+        /// happens to run. InMemory closes the file as soon as it has been copied.
+        /// </summary>
+        public override ReaderParameters GenReaderParameters(bool mainModule, string path = null) {
+            ReaderParameters rp = base.GenReaderParameters(mainModule, path);
+            rp.InMemory = true;
+            return rp;
+        }
+
         public void AddReferenceIfMissing(string name) => AddReferenceIfMissing(Assembly.GetExecutingAssembly().GetReferencedAssemblies().First(asmName => asmName.Name == name));
 
         public override void MapDependencies() {

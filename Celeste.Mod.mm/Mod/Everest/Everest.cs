@@ -478,13 +478,18 @@ namespace Celeste.Mod {
             ModUpdaterHelper.RunAsyncCheckForModUpdates(excludeBlacklist: true);
 
             // Cleanup mod ALCs
+            // Snapshot first, then release: PostBootCleanup closes what the relinker resolved,
+            // and that reads the context list again (IsLoadedModule). ReaderWriterLockSlim does
+            // not allow a recursive read acquisition, so the lock cannot be held across it.
+            List<EverestModuleAssemblyContext> assemblyContexts;
             EverestModuleAssemblyContext._AllContextsLock.EnterReadLock();
             try {
-                foreach (EverestModuleAssemblyContext alc in EverestModuleAssemblyContext._AllContexts)
-                    alc.PostBootCleanup();
+                assemblyContexts = new List<EverestModuleAssemblyContext>(EverestModuleAssemblyContext._AllContexts);
             } finally {
                 EverestModuleAssemblyContext._AllContextsLock.ExitReadLock();
             }
+            foreach (EverestModuleAssemblyContext alc in assemblyContexts)
+                alc.PostBootCleanup();
 
             DiscordSDK.LoadRichPresenceIcons();
         }

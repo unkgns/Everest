@@ -32,6 +32,16 @@ namespace Celeste.Mod {
             public static readonly object RelinkerLock = new object();
 
             /// <summary>
+            /// The resolver for the game-level modules the relinker reads (Celeste.dll through
+            /// <see cref="SharedRelinkModuleMap"/> and the runtime rules module). They live for
+            /// the whole session, and Cecil's own resolver would cache one open file per assembly
+            /// they resolve - for Celeste.dll that is the entire framework closure, twice over
+            /// with the rules module. One shared instance also means both modules share one copy
+            /// of each resolved definition.
+            /// </summary>
+            private static readonly InMemoryAssemblyResolver GameModuleResolver = new InMemoryAssemblyResolver();
+
+            /// <summary>
             /// A map shared between all invocations of the relinker which maps certain referenced modules onto others. Can be used with <see cref="MonoModder.RelinkModuleMap"/>.
             /// </summary>
             public static Dictionary<string, ModuleDefinition> SharedRelinkModuleMap {
@@ -66,7 +76,13 @@ namespace Celeste.Mod {
                             }
 
                             // Read the module and put it into the map
-                            _SharedRelinkModuleMap[modAsmName] = ModuleDefinition.ReadModule(relinkedPath, new ReaderParameters(ReadingMode.Immediate));
+                            // InMemory + GameModuleResolver: this module is never disposed, so a
+                            // file-backed read would hold its file - and every assembly Cecil
+                            // resolves inside it - open for the rest of the session.
+                            _SharedRelinkModuleMap[modAsmName] = ModuleDefinition.ReadModule(relinkedPath, new ReaderParameters(ReadingMode.Immediate) {
+                                InMemory = true,
+                                AssemblyResolver = GameModuleResolver,
+                            });
                         }
                     }
                     return _SharedRelinkModuleMap;
@@ -193,6 +209,10 @@ namespace Celeste.Mod {
                     AssemblyResolver = meta.AssemblyContext,
                     MissingDependencyThrow = false
                 };
+                // Read once per mod (MonoMod mutates it while parsing the rules), so it has to be
+                // closed again here: it is read in memory, and holding a copy of it per mod would
+                // cost a few hundred megabytes by the end of a large mod set.
+                ModuleDefinition runtimeRulesMod = null;
                 try {
                     InitMMFlags(modder);
 
@@ -208,7 +228,7 @@ namespace Celeste.Mod {
                     }
 
                     // Ensure the runtime rules module is loaded
-                    ModuleDefinition runtimeRulesMod = LoadRuntimeRulesModule();
+                    runtimeRulesMod = LoadRuntimeRulesModule();
 
                     // Map assembly dependencies
                     modder.MapDependencies();
@@ -224,7 +244,11 @@ namespace Celeste.Mod {
 
                     modder.AutoPatch();
 
-                    if (!meta.IsNetCoreOnlyMod)
+                    // YATSU_SKIP_COREIFIER skips the netcore conversion pass, which reads a
+                    // dependency per (mod, reference). It is a bisection switch for descriptor
+                    // investigations; the pass itself no longer holds files open (see
+                    // NetFrameworkModder.GenReaderParameters).
+                    if (!meta.IsNetCoreOnlyMod && Environment.GetEnvironmentVariable("YATSU_SKIP_COREIFIER") == null)
                         NETCoreifier.Coreifier.ConvertToNetCore(modder, sharedDeps: true, preventInlining: true);
 
                     // Write patched assembly and debug symbols back to disk (always as portable PDBs though)
@@ -262,6 +286,29 @@ namespace Celeste.Mod {
                     }
                 } finally {
                     modder.Module?.Dispose();
+                    runtimeRulesMod?.Dispose();
+
+                    // The resolver caches the definitions of everything this mod referenced,
+                    // and each of those keeps its file open. Release them as soon as the mod
+                    // is done: a mod set this size otherwise exhausts the platform's file
+                    // descriptor table before the last mods are relinked (see
+                    // EverestModuleAssemblyContext.ReleaseResolveCaches).
+                    meta.AssemblyContext?.ReleaseResolveCaches();
+
+                    // MonoMod runs with CleanupEnabled = false here, so the definitions it read
+                    // for this mod's dependencies are never closed by it - one open file per
+                    // (mod, dependency), which is the growth that filled the descriptor budget
+                    // on hardware. Close the ones this modder owns; definitions another cache
+                    // still holds are shared and must live on.
+                    ReleaseDependencyCache(modder);
+
+                    // The framework definitions the contexts resolved stay cached for the whole
+                    // relink phase. Releasing them periodically keeps the high-water mark down;
+                    // the price is re-reading them, which is why this is not per mod.
+                    if (++SinceGlobalRelease >= GlobalReleaseInterval) {
+                        SinceGlobalRelease = 0;
+                        EverestModuleAssemblyContext.ReleaseGlobalResolveCache();
+                    }
                 }
 
                 // Try to load the assembly and the module definition
@@ -272,6 +319,59 @@ namespace Celeste.Mod {
                     Logger.LogDetailed(e);
                     return null;
                 }
+            }
+
+            // Relinked mods between framework-cache releases. The shared cache holds the
+            // framework definitions in memory, so releasing them is about the managed heap
+            // (the device's other tight resource); re-reading them costs a few hundred
+            // milliseconds per pass, which is why this is not done per mod.
+            private const int GlobalReleaseInterval = 8;
+            private static int SinceGlobalRelease;
+
+            private static void ReleaseDependencyCache(MonoModder modder) {
+                if (modder == null)
+                    return;
+
+                HashSet<ModuleDefinition> closed = new HashSet<ModuleDefinition>();
+                int disposed = 0;
+                List<ModuleDefinition> candidates = new List<ModuleDefinition>();
+                if (modder.DependencyCache != null)
+                    candidates.AddRange(modder.DependencyCache.Values);
+                // MapDependency records what it resolved in DependencyMap (per module) as well,
+                // and this modder is intentionally never disposed ("it shares a ton of
+                // resources"), so those lists are the ones that keep the framework assemblies
+                // open when DependencyCache itself stayed empty.
+                if (modder.DependencyMap != null)
+                    foreach (List<ModuleDefinition> mapped in modder.DependencyMap.Values)
+                        if (mapped != null)
+                            candidates.AddRange(mapped);
+
+                foreach (ModuleDefinition dep in candidates) {
+                    if (dep == null || !closed.Add(dep))
+                        continue;
+                    if (IsSharedRelinkModule(dep) || EverestModuleAssemblyContext.IsRetained(dep))
+                        continue;
+                    try {
+                        dep.Dispose();
+                        disposed++;
+                    } catch {
+                    }
+                }
+                modder.DependencyCache?.Clear();
+                modder.DependencyMap?.Clear();
+                if (!_depCacheLogged) {
+                    _depCacheLogged = true;
+                    Logger.Info("relinker", $"dependency cache release active (disposed {disposed} of {candidates.Count} candidates on the first mod)");
+                }
+            }
+
+            private static bool _depCacheLogged;
+
+            private static bool IsSharedRelinkModule(ModuleDefinition dep) {
+                foreach (ModuleDefinition shared in SharedRelinkModuleMap.Values)
+                    if (ReferenceEquals(shared, dep))
+                        return true;
+                return false;
             }
 
             // FIXME: Celeste.Mod.mm.dll caching is currently absolutely borked because GetNextCustomAttribute nukes attributes while iterating :)))
@@ -299,8 +399,14 @@ namespace Celeste.Mod {
                 if (!File.Exists(rulesPath))
                     throw new InvalidOperationException($"Couldn't find runtime rules .Mod.mm.dll!");
 
-                // Load the module
-                return /* _RuntimeRulesModule = */ ModuleDefinition.ReadModule(rulesPath, new ReaderParameters(ReadingMode.Immediate));
+                // Load the module. InMemory + GameModuleResolver for the same reason as the shared
+                // relink map - this module is read once per mod and MonoMod mutates it while
+                // parsing the rules, so it cannot be cached, and without this each one would keep
+                // its file (and everything Cecil resolved through it) open until finalization.
+                return /* _RuntimeRulesModule = */ ModuleDefinition.ReadModule(rulesPath, new ReaderParameters(ReadingMode.Immediate) {
+                    InMemory = true,
+                    AssemblyResolver = GameModuleResolver,
+                });
             }
 
             /// <summary>
