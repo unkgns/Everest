@@ -105,8 +105,8 @@ namespace MonoMod {
             // Remove patches targeting game dependencies
             RemoveDependencyPatches();
 
-            // Downgrade to SDL2 until SDL3 support is added
-            RelinkSDLCalls(modder, 3, 2);
+            // Upgrade vanilla SDL2 calls to SDL3
+            RelinkSDLCalls(modder, 2, 3);
         }
 
         private static Version DetermineGameVersion(MonoModder modder) {

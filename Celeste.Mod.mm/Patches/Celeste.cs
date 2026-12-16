@@ -466,7 +466,9 @@ namespace MonoMod {
             ILCursor cursor = new ILCursor(context);
 
             // TryGotoNext used because SDL_GetPlatform does not exist on XNA
-            if (cursor.TryGotoNext(instr => instr.MatchCall("SDL2.SDL", "SDL_GetPlatform"))) {
+            if (cursor.TryGotoNext(instr =>
+                instr.MatchCall("SDL2.SDL", "SDL_GetPlatform") ||
+                instr.MatchCall("SDL3.SDL", "SDL_GetPlatform"))) {
                 cursor.Next.OpCode = OpCodes.Ldstr;
                 cursor.Next.Operand = "Windows";
             }

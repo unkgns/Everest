@@ -18,6 +18,9 @@ namespace MonoMod {
             // Relink against FNA
             RelinkAgainstFNA(modder);
 
+            // Upgrade legacy mod SDL2 calls to SDL3
+            RelinkSDLCalls(modder, 2, 3);
+
             // Determine if the mod uses (legacy) MonoMod
             bool isMonoMod = false, isLegacyMonoMod = true;
             foreach (AssemblyNameReference name in modder.Module.AssemblyReferences) {
