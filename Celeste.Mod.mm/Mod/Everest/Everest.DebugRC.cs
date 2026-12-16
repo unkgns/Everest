@@ -340,10 +340,7 @@ header {
                     Name = "Focus Game",
                     InfoHTML = "Refocus the game window. Doesn't work on Windows 10.",
                     Handle = c => {
-                        if (SDL_RaiseWindow != null)
-                            SDL_RaiseWindow(Celeste.Instance.Window.Handle);
-                        else
-                            SetForegroundWindow(Celeste.Instance.Window.Handle);
+                        SDL3.SDL.SDL_RaiseWindow(Celeste.Instance.Window.Handle);
 
                         Write(c, "OK");
                     }
@@ -605,13 +602,6 @@ header {
             #endregion
 
             #region Default RCEndPoint Handler Helpers
-
-            [DllImport("user32.dll")]
-            [return: MarshalAs(UnmanagedType.Bool)]
-            private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-            private static Type SDL = typeof(Game).Assembly.GetType("SDL2.SDL");
-            private static Action<IntPtr> SDL_RaiseWindow = SDL?.GetMethod("SDL_RaiseWindow")?.CreateDelegate<Action<IntPtr>>(null);
 
             private class SessionInfo {
 

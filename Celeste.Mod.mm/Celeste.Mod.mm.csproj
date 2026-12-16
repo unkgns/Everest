@@ -75,6 +75,14 @@
     <Content Include="..\lib-ext\**\*" Link="everest-lib\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Remove="..\lib-ext\.git" />
     <Content Remove="..\lib-ext\README.md" />
+    <Content Remove="..\lib-ext\FNA.dll" />
+    <Content Remove="..\lib-ext\FNA.pdb" />
+    <Content Remove="..\lib-ext\lib-vanilla\FNA.dll" />
+    <Content Remove="..\lib-ext\lib-vanilla\FNA.pdb" />
+    <Content Include="..\lib-stripped\FNA.dll" Link="everest-lib\FNA.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\lib-stripped\FNA.pdb" Link="everest-lib\FNA.pdb" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\lib-stripped\FNA.pdb')" />
+    <Content Include="..\lib-stripped\FNA.dll" Link="everest-lib\lib-vanilla\FNA.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\lib-stripped\FNA.pdb" Link="everest-lib\lib-vanilla\FNA.pdb" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\lib-stripped\FNA.pdb')" />
   </ItemGroup>
 
   <ItemGroup>

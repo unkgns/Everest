@@ -1,7 +1,4 @@
 <?xml version="1.0"?>
-<!--
-Generated from https://github.com/FNA-XNA/FNA.
--->
 <doc>
     <assembly>
         <name>FNA</name>
@@ -1823,31 +1820,41 @@ Generated from https://github.com/FNA-XNA/FNA.
             The display is rotated as portrait, where height is greater than width.
             </summary>
         </member>
-        <member name="M:Microsoft.Xna.Framework.Graphics.ModernGLDevice.ReadTargetIfApplicable(Microsoft.Xna.Framework.Graphics.IGLTexture,System.Int32,System.Int32,System.Int32,System.IntPtr,System.Int32,System.Int32,System.Int32,System.Int32)">
+        <member name="M:Microsoft.Xna.Framework.GameComponent.Dispose">
             <summary>
-            Attempts to read the texture data directly from the FBO using glReadPixels
+            Shuts down the component.
             </summary>
-            <typeparam name="T">Texture data type</typeparam>
-            <param name="texture">The texture to read from</param>
-            <param name="width">The texture width</param>
-            <param name="height">The texture height</param>
-            <param name="level">The texture level</param>
-            <param name="data">The texture data array</param>
-            <param name="rect">The portion of the image to read from</param>
-            <returns>True if we successfully read the texture data</returns>
         </member>
-        <member name="M:Microsoft.Xna.Framework.Graphics.OpenGLDevice.ReadTargetIfApplicable(Microsoft.Xna.Framework.Graphics.IGLTexture,System.Int32,System.Int32,System.Int32,System.IntPtr,System.Int32,System.Int32,System.Int32,System.Int32)">
+        <member name="M:Microsoft.Xna.Framework.GameComponent.Dispose(System.Boolean)">
             <summary>
-            Attempts to read the texture data directly from the FBO using glReadPixels
+            Shuts down the component.
             </summary>
-            <typeparam name="T">Texture data type</typeparam>
-            <param name="texture">The texture to read from</param>
-            <param name="width">The texture width</param>
-            <param name="height">The texture height</param>
-            <param name="level">The texture level</param>
-            <param name="data">The texture data array</param>
-            <param name="rect">The portion of the image to read from</param>
-            <returns>True if we successfully read the texture data</returns>
+        </member>
+        <member name="E:Microsoft.Xna.Framework.GameComponentCollection.ComponentAdded">
+            <summary>
+            Event that is triggered when a <see cref="T:Microsoft.Xna.Framework.GameComponent"/> is added
+            to this <see cref="T:Microsoft.Xna.Framework.GameComponentCollection"/>.
+            </summary>
+        </member>
+        <member name="E:Microsoft.Xna.Framework.GameComponentCollection.ComponentRemoved">
+            <summary>
+            Event that is triggered when a <see cref="T:Microsoft.Xna.Framework.GameComponent"/> is removed
+            from this <see cref="T:Microsoft.Xna.Framework.GameComponentCollection"/>.
+            </summary>
+        </member>
+        <member name="M:Microsoft.Xna.Framework.GameComponentCollection.ClearItems">
+            <summary>
+            Removes every <see cref="T:Microsoft.Xna.Framework.GameComponent"/> from this <see cref="T:Microsoft.Xna.Framework.GameComponentCollection"/>.
+            Triggers <see cref="M:Microsoft.Xna.Framework.GameComponentCollection.OnComponentRemoved(Microsoft.Xna.Framework.GameComponentCollectionEventArgs)"/> once for each <see cref="T:Microsoft.Xna.Framework.GameComponent"/> removed.
+            </summary>
+        </member>
+        <member name="P:Microsoft.Xna.Framework.GameWindow.IsBorderlessEXT">
+            <summary>
+            Determines whether the border of the window is visible.
+            </summary>
+            <exception cref="T:System.NotImplementedException">
+            Thrown when trying to use this property on an unsupported platform.
+            </exception>
         </member>
         <member name="T:Microsoft.Xna.Framework.Graphics.ClearOptions">
             <summary>
@@ -2756,6 +2763,22 @@ Generated from https://github.com/FNA-XNA/FNA.
             <paramref name="presentationParameters"/> is <see langword="null"/>.
             </exception>
         </member>
+        <member name="M:Microsoft.Xna.Framework.Graphics.GraphicsDevice.RemoveResourceReference(System.Runtime.InteropServices.GCHandle)">
+            <param name="resourceReference">The GCHandle for your resource</param>
+            <returns>true if you should Free your GCHandle</returns>
+        </member>
+        <member name="M:Microsoft.Xna.Framework.Graphics.GraphicsDevice.GetRenderTargets">
+            <summary>
+            Returns a new array containing all of the render target(s) currently bound to the device.
+            </summary>
+        </member>
+        <member name="M:Microsoft.Xna.Framework.Graphics.GraphicsDevice.GetRenderTargetsNoAllocEXT(Microsoft.Xna.Framework.Graphics.RenderTargetBinding[])">
+            <summary>
+            Copies the currently bound render target(s) into an output buffer (if provided), and returns the number of bound render targets.
+            </summary>
+            <param name="output">A buffer sized to contain all of the currently bound render targets, or null.</param>
+            <returns>The number of render targets currently bound.</returns>
+        </member>
         <member name="M:Microsoft.Xna.Framework.Graphics.GraphicsDevice.DrawIndexedPrimitives(Microsoft.Xna.Framework.Graphics.PrimitiveType,System.Int32,System.Int32,System.Int32,System.Int32,System.Int32)">
             <summary>
             Draw geometry by indexing into the vertex buffer.
@@ -2850,6 +2873,12 @@ Generated from https://github.com/FNA-XNA/FNA.
             </summary>
             <value>The height of the render target in pixels.</value>
         </member>
+        <member name="P:Microsoft.Xna.Framework.Graphics.IRenderTarget.LevelCount">
+            <summary>
+            Gets the mip level count of the render target
+            </summary>
+            <value>The number of mip levels in the render target.</value>
+        </member>
         <member name="P:Microsoft.Xna.Framework.Graphics.IRenderTarget.RenderTargetUsage">
             <summary>
             Gets the usage mode of the render target.
@@ -2905,7 +2934,7 @@ Generated from https://github.com/FNA-XNA/FNA.
             </remarks>
             </summary>
         </member>
-        <member name="M:Microsoft.Xna.Framework.Graphics.Model.#ctor(Microsoft.Xna.Framework.Graphics.GraphicsDevice,System.Collections.Generic.List{Microsoft.Xna.Framework.Graphics.ModelBone},System.Collections.Generic.List{Microsoft.Xna.Framework.Graphics.ModelMesh})">
+        <member name="M:Microsoft.Xna.Framework.Graphics.Model.#ctor(Microsoft.Xna.Framework.Graphics.GraphicsDevice,Microsoft.Xna.Framework.Graphics.ModelBone[],Microsoft.Xna.Framework.Graphics.ModelMesh[])">
             <summary>
             Constructs a model.
             </summary>
@@ -4609,6 +4638,38 @@ Generated from https://github.com/FNA-XNA/FNA.
             Unsigned 32-bit ABGR pixel format for store 8 bits per channel (XNA3)
             </summary>
         </member>
+        <member name="F:Microsoft.Xna.Framework.Graphics.SurfaceFormat.ColorSrgbEXT">
+            <summary>
+            Unsigned 32-bit ARGB pixel format for store 8 bits per channel.
+            Byte encoding is in sRGB colorspace, read in shader in linear colorspace.
+            </summary>
+        </member>
+        <member name="F:Microsoft.Xna.Framework.Graphics.SurfaceFormat.Dxt5SrgbEXT">
+            <summary>
+            DXT5. Texture format with compression. Surface dimensions must be a multiple 4.
+            Byte encoding is in sRGB colorspace, read in shader in linear colorspace.
+            </summary>
+        </member>
+        <member name="F:Microsoft.Xna.Framework.Graphics.SurfaceFormat.Bc7EXT">
+            <summary>
+            BC7 block texture format
+            </summary>
+        </member>
+        <member name="F:Microsoft.Xna.Framework.Graphics.SurfaceFormat.Bc7SrgbEXT">
+            <summary>
+            BC7 block texture format where the R/G/B values are non-linear sRGB.
+            </summary>
+        </member>
+        <member name="F:Microsoft.Xna.Framework.Graphics.SurfaceFormat.ByteEXT">
+            <summary>
+            Unsigned 8-bit R pixel format.
+            </summary>
+        </member>
+        <member name="F:Microsoft.Xna.Framework.Graphics.SurfaceFormat.UShortEXT">
+            <summary>
+            Unsigned 16-bit R pixel format.
+            </summary>
+        </member>
         <member name="M:Microsoft.Xna.Framework.Graphics.Texture2D.TextureDataFromStreamEXT(System.IO.Stream,System.Int32@,System.Int32@,System.Byte[]@,System.Int32,System.Int32,System.Boolean)">
             <summary>
             Loads image data from a given stream.
@@ -4997,42 +5058,6 @@ Generated from https://github.com/FNA-XNA/FNA.
             {X:[<see cref="P:Microsoft.Xna.Framework.Graphics.Viewport.X"/>] Y:[<see cref="P:Microsoft.Xna.Framework.Graphics.Viewport.Y"/>] Width:[<see cref="P:Microsoft.Xna.Framework.Graphics.Viewport.Width"/>] Height:[<see cref="P:Microsoft.Xna.Framework.Graphics.Viewport.Height"/>] MinDepth:[<see cref="P:Microsoft.Xna.Framework.Graphics.Viewport.MinDepth"/>] MaxDepth:[<see cref="P:Microsoft.Xna.Framework.Graphics.Viewport.MaxDepth"/>]}
             </summary>
             <returns>A <see cref="T:System.String"/> representation of this <see cref="T:Microsoft.Xna.Framework.Graphics.Viewport"/>.</returns>
-        </member>
-        <member name="M:Microsoft.Xna.Framework.GameComponent.Dispose">
-            <summary>
-            Shuts down the component.
-            </summary>
-        </member>
-        <member name="M:Microsoft.Xna.Framework.GameComponent.Dispose(System.Boolean)">
-            <summary>
-            Shuts down the component.
-            </summary>
-        </member>
-        <member name="E:Microsoft.Xna.Framework.GameComponentCollection.ComponentAdded">
-            <summary>
-            Event that is triggered when a <see cref="T:Microsoft.Xna.Framework.GameComponent"/> is added
-            to this <see cref="T:Microsoft.Xna.Framework.GameComponentCollection"/>.
-            </summary>
-        </member>
-        <member name="E:Microsoft.Xna.Framework.GameComponentCollection.ComponentRemoved">
-            <summary>
-            Event that is triggered when a <see cref="T:Microsoft.Xna.Framework.GameComponent"/> is removed
-            from this <see cref="T:Microsoft.Xna.Framework.GameComponentCollection"/>.
-            </summary>
-        </member>
-        <member name="M:Microsoft.Xna.Framework.GameComponentCollection.ClearItems">
-            <summary>
-            Removes every <see cref="T:Microsoft.Xna.Framework.GameComponent"/> from this <see cref="T:Microsoft.Xna.Framework.GameComponentCollection"/>.
-            Triggers <see cref="M:Microsoft.Xna.Framework.GameComponentCollection.OnComponentRemoved(Microsoft.Xna.Framework.GameComponentCollectionEventArgs)"/> once for each <see cref="T:Microsoft.Xna.Framework.GameComponent"/> removed.
-            </summary>
-        </member>
-        <member name="P:Microsoft.Xna.Framework.GameWindow.IsBorderlessEXT">
-            <summary>
-            Determines whether the border of the window is visible.
-            </summary>
-            <exception cref="T:System.NotImplementedException">
-            Thrown when trying to use this property on an unsupported platform.
-            </exception>
         </member>
         <member name="T:Microsoft.Xna.Framework.GraphicsDeviceInformation">
             <summary>
@@ -6567,6 +6592,23 @@ Generated from https://github.com/FNA-XNA/FNA.
             http://msdn.microsoft.com/en-AU/library/system.windows.forms.control.keypress.aspx
             </summary>
         </member>
+        <member name="E:Microsoft.Xna.Framework.Input.TextInputEXT.TextEditing">
+            <summary>
+            This event notifies you of in-progress text composition happening in an IME or other tool
+             and allows you to display the draft text appropriately before it has become input.
+            For more information, see SDL's tutorial: https://wiki.libsdl.org/Tutorials-TextInput
+            </summary>
+        </member>
+        <member name="M:Microsoft.Xna.Framework.Input.TextInputEXT.IsTextInputActive">
+             <summary>
+             Returns if text input state is active
+            
+             Note: For on-screen keyboard, this may remain true on
+             some platforms if an external event closed the keyboard.
+             In this case, check IsScreenKeyboardShow instead.
+             </summary>
+             <returns>True if text input state is active</returns>
+        </member>
         <member name="M:Microsoft.Xna.Framework.Input.TextInputEXT.SetInputRectangle(Microsoft.Xna.Framework.Rectangle)">
             <summary>
             Sets the location within the game window where the text input is located.
@@ -6739,7 +6781,6 @@ Generated from https://github.com/FNA-XNA/FNA.
             <param name="radians">The angle in radians.</param>
             <returns>The angle in degrees.</returns>
             <remarks>
-            This method uses double precision internally, though it returns single float.
             Factor = 180 / pi
             </remarks>
         </member>
@@ -6750,7 +6791,6 @@ Generated from https://github.com/FNA-XNA/FNA.
             <param name="degrees">The angle in degrees.</param>
             <returns>The angle in radians.</returns>
             <remarks>
-            This method uses double precision internally, though it returns single float.
             Factor = pi / 180
             </remarks>
         </member>
@@ -6775,12 +6815,6 @@ Generated from https://github.com/FNA-XNA/FNA.
             will be returned.
             </param>
             <returns>The clamped value.</returns>
-        </member>
-        <member name="M:Microsoft.Xna.Framework.MathHelper.GetMachineEpsilonFloat">
-            <summary>
-            Find the current machine's Epsilon for the float data type.
-            (That is, the largest float, e,  where e == 0.0f is true.)
-            </summary>
         </member>
         <member name="T:Microsoft.Xna.Framework.Matrix">
             <summary>
@@ -8217,7 +8251,7 @@ Generated from https://github.com/FNA-XNA/FNA.
             <summary>
             Multiplies the components of quaternion by a scalar.
             </summary>
-            <param name="quaternion1">Source <see cref="T:Microsoft.Xna.Framework.Vector3"/> on the left of the mul sign.</param>
+            <param name="quaternion1">Source <see cref="T:Microsoft.Xna.Framework.Quaternion"/> on the left of the mul sign.</param>
             <param name="scaleFactor">Scalar value on the right of the mul sign.</param>
             <returns>Result of the quaternion multiplication with a scalar.</returns>
         </member>
@@ -8225,8 +8259,8 @@ Generated from https://github.com/FNA-XNA/FNA.
             <summary>
             Subtracts a <see cref="T:Microsoft.Xna.Framework.Quaternion"/> from a <see cref="T:Microsoft.Xna.Framework.Quaternion"/>.
             </summary>
-            <param name="quaternion1">Source <see cref="T:Microsoft.Xna.Framework.Vector3"/> on the left of the sub sign.</param>
-            <param name="quaternion2">Source <see cref="T:Microsoft.Xna.Framework.Vector3"/> on the right of the sub sign.</param>
+            <param name="quaternion1">Source <see cref="T:Microsoft.Xna.Framework.Quaternion"/> on the left of the sub sign.</param>
+            <param name="quaternion2">Source <see cref="T:Microsoft.Xna.Framework.Quaternion"/> on the right of the sub sign.</param>
             <returns>Result of the quaternion subtraction.</returns>
         </member>
         <member name="M:Microsoft.Xna.Framework.Quaternion.op_UnaryNegation(Microsoft.Xna.Framework.Quaternion)">
@@ -8420,7 +8454,7 @@ Generated from https://github.com/FNA-XNA/FNA.
             by the garbage collector.
             </summary>
         </member>
-        <member name="M:Microsoft.Xna.Framework.Storage.StorageContainer.#ctor(Microsoft.Xna.Framework.Storage.StorageDevice,System.String,System.String,System.Nullable{Microsoft.Xna.Framework.PlayerIndex})">
+        <member name="M:Microsoft.Xna.Framework.Storage.StorageContainer.#ctor(Microsoft.Xna.Framework.Storage.StorageDevice,System.String,System.String,Microsoft.Xna.Framework.PlayerIndex)">
             <summary>
             Initializes a new instance of the <see cref="T:Microsoft.Xna.Framework.Storage.StorageContainer"/> class.
             </summary>
@@ -8635,13 +8669,6 @@ Generated from https://github.com/FNA-XNA/FNA.
             </summary>
             <returns>The storage device.</returns>
             <param name="result">The result of BeginShowSelector.</param>
-        </member>
-        <member name="M:Microsoft.Xna.Framework.TitleContainer.OpenStream(System.String)">
-            <summary>
-            Returns an open stream to an exsiting file in the title storage area.
-            </summary>
-            <param name="name">The filepath relative to the title storage area.</param>
-            <returns>A open stream or null if the file is not found.</returns>
         </member>
         <member name="M:Microsoft.Xna.Framework.FNAInternalExtensions.TryGetBuffer(System.IO.MemoryStream,System.Byte[]@)">
             <summary>
