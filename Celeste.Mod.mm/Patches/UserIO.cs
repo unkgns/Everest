@@ -38,6 +38,9 @@ namespace Celeste {
             if (!string.IsNullOrEmpty(env))
                 return Path.Combine(env, dir);
 
+            if (PlatformDetection.OS == OSKind.Horiz)
+                return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, dir);
+
             try {
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) {
                     string home = Environment.GetEnvironmentVariable("XDG_DATA_HOME");

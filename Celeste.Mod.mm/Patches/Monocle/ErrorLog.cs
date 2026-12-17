@@ -20,8 +20,10 @@ namespace Monocle {
         [MonoModReplace]
         public static string Filename = GetLogPath();
 
-        [MonoModIfFlag("RelinkXNA")]
         private static string GetLogPath() {
+            if (PlatformDetection.OS == OSKind.Horiz)
+                return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "errorLog.txt");
+
             string platform = SDL.SDL_GetPlatform(), home;
             if (platform.Equals("Linux") || platform.Equals("FreeBSD") || platform.Equals("OpenBSD") || platform.Equals("NetBSD")) {
                 home = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
