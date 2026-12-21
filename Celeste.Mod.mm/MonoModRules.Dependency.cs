@@ -1,4 +1,5 @@
 using Mono.Cecil;
+using Mono.Cecil.Cil;
 using System;
 using System.Linq;
 
@@ -23,6 +24,10 @@ namespace MonoMod {
 
         // Init rules for patching game dependency DLLs
         private static void InitDependencyRules(MonoModder modder) {
+            if (modder.Module.Assembly.Name.Name == "FNA") {
+                PatchFNASpriteBatch(modder);
+            }
+
             // If this is the MMHook assembly, deprecate On./IL. hooks for the Celeste.Mod namespace
             if (modder.Module.Name.StartsWith("MMHOOK_")) {
                 MethodReference obsoleteAttrCtor = modder.Module.ImportReference(typeof(ObsoleteAttribute).GetConstructor(new Type[] { typeof(string), typeof(bool) }));
@@ -78,6 +83,32 @@ namespace MonoMod {
 
                 // If this type has a RelinkLegacyMonoMod attribute, handle that
                 SetupLegacyMonoModRelinking(modder, type);
+            }
+        }
+
+        private static void PatchFNASpriteBatch(MonoModder modder) {
+            // Preserve FNA 24.01's byte effects parameter on SpriteBatch.PushSprite.
+            TypeDefinition spriteBatch = modder.Module.GetType("Microsoft.Xna.Framework.Graphics.SpriteBatch");
+            MethodDefinition pushSprite = spriteBatch?.Methods.FirstOrDefault(m =>
+                m.Name == "PushSprite" &&
+                m.Parameters.Count == 16 &&
+                m.Parameters[15].ParameterType.MetadataType == MetadataType.Int32);
+            if (pushSprite == null)
+                return;
+
+            pushSprite.Parameters[15].ParameterType = modder.Module.TypeSystem.Byte;
+
+            foreach (MethodDefinition method in spriteBatch.Methods) {
+                if (!method.HasBody)
+                    continue;
+
+                ILProcessor il = method.Body.GetILProcessor();
+                foreach (Instruction instr in method.Body.Instructions.ToArray()) {
+                    if ((instr.OpCode == OpCodes.Call || instr.OpCode == OpCodes.Callvirt) &&
+                        instr.Operand == pushSprite) {
+                        il.InsertBefore(instr, il.Create(OpCodes.Conv_U1));
+                    }
+                }
             }
         }
 
