@@ -26,6 +26,7 @@ namespace MonoMod {
         private static void InitDependencyRules(MonoModder modder) {
             if (modder.Module.Assembly.Name.Name == "FNA") {
                 PatchFNASpriteBatch(modder);
+                PatchFNAInlining(modder);
             }
 
             // If this is the MMHook assembly, deprecate On./IL. hooks for the Celeste.Mod namespace
@@ -109,6 +110,29 @@ namespace MonoMod {
                         il.InsertBefore(instr, il.Create(OpCodes.Conv_U1));
                     }
                 }
+            }
+        }
+
+        private static void PatchFNAInlining(MonoModder modder) {
+            // Apply NETCoreifier's >=20 IL-byte NoInlining policy to net8.0 FNA.dll
+            // so Tier-1/PGO JIT does not inline FNA methods before late mod hooks attach.
+            const int InlineLengthLimit = 20;
+
+            static void ProcessType(TypeDefinition type) {
+                foreach (MethodDefinition method in type.Methods) {
+                    if ((method.ImplAttributes & MethodImplAttributes.AggressiveInlining) == 0 &&
+                        method.Body is { CodeSize: >= InlineLengthLimit }) {
+                        method.ImplAttributes |= MethodImplAttributes.NoInlining;
+                    }
+                }
+
+                foreach (TypeDefinition nested in type.NestedTypes) {
+                    ProcessType(nested);
+                }
+            }
+
+            foreach (TypeDefinition type in modder.Module.Types) {
+                ProcessType(type);
             }
         }
 
