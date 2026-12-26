@@ -68,6 +68,10 @@ public static class BackUp {
             Directory.Delete(patchLibsDir, recursive: true);
         }
 
+        // Horizon SD cards (FAT32/exFAT) do not support symlinks.
+        if (Globals.Platform == Globals.InstallPlatform.Horiz)
+            return;
+
         //Create symlinks
         try {
             CreateBackupSymlinks();

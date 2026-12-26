@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
@@ -7,8 +8,19 @@ using System.Threading;
 namespace MiniInstaller;
 
 public static class InGameUpdaterHelper {
+    private static readonly HashSet<string> HorizInstallerOnlyFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "MiniInstaller.dll",
+        "MiniInstaller.deps.json",
+        "MiniInstaller.runtimeconfig.json",
+        "MiniInstaller.pdb",
+        "Microsoft.NET.HostModel.dll",
+        "Celeste-icon.png",
+        "piton-runtime.yaml",
+    };
+
     public static void MoveFilesFromUpdate(string srcPath = null, string dstPath = null) {
-        if (srcPath == null) {
+        bool isRoot = srcPath == null;
+        if (isRoot) {
             if (Globals.PathUpdate == null)
                 return;
 
@@ -25,11 +37,19 @@ public static class InGameUpdaterHelper {
             Directory.CreateDirectory(dstPath);
 
         foreach (string entrySrc in Directory.GetFileSystemEntries(srcPath)) {
-            string entryDst = Path.Combine(dstPath, Path.GetRelativePath(srcPath, entrySrc));
+            string relName = Path.GetRelativePath(srcPath, entrySrc);
+            string entryDst = Path.Combine(dstPath, relName);
 
             if (File.Exists(entrySrc)) {
-                Logger.LogLine($"Copying {entrySrc} +> {entryDst}");
-                File.Copy(entrySrc, entryDst, overwrite: true);
+                if (Globals.Platform == Globals.InstallPlatform.Horiz) {
+                    if (isRoot && HorizInstallerOnlyFiles.Contains(relName))
+                        continue;
+                    Logger.LogLine($"Copying {entrySrc} +> {entryDst}");
+                    MiscUtil.CopyFileWritable(entrySrc, entryDst);
+                } else {
+                    Logger.LogLine($"Copying {entrySrc} +> {entryDst}");
+                    File.Copy(entrySrc, entryDst, overwrite: true);
+                }
             } else
                 MoveFilesFromUpdate(entrySrc, entryDst);
         }
@@ -47,8 +67,10 @@ public static class InGameUpdaterHelper {
     }
 
     public static void EnsureGameIsWriteable() {
-        MiscUtil.EnsureFileIsWriteable(Globals.PathCelesteExe);
-        MiscUtil.EnsureFileIsWriteable(Globals.PathEverestDLL);
+        if (Globals.Platform != Globals.InstallPlatform.Horiz) {
+            MiscUtil.EnsureFileIsWriteable(Globals.PathCelesteExe);
+            MiscUtil.EnsureFileIsWriteable(Globals.PathEverestDLL);
+        }
 
         if ((!File.Exists(Globals.PathCelesteExe) || CanReadWrite(Globals.PathCelesteExe)) &&
             (!File.Exists(Globals.PathEverestDLL) || CanReadWrite(Globals.PathEverestDLL)))

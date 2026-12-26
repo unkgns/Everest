@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -102,5 +103,88 @@ public static class MiscUtil {
             errorMessage.Append("Please ensure the user has write permissions to the file.");
 
         throw new InvalidOperationException(errorMessage.ToString());
+    }
+
+    // Copy through FileStream so read-only permissions (e.g. /romfs 0444) are not preserved on destination files.
+    public static void CopyFileWritable(string srcPath, string dstPath) {
+        string dstDir = Path.GetDirectoryName(dstPath);
+        if (!string.IsNullOrEmpty(dstDir) && !Directory.Exists(dstDir))
+            Directory.CreateDirectory(dstDir);
+
+        using FileStream src = File.OpenRead(srcPath);
+        using FileStream dst = new FileStream(dstPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        src.CopyTo(dst);
+    }
+
+    // Patch x64-tagged IL-only PE32+ assemblies to ARM64 so ARM64 CoreCLR accepts them.
+    public static bool NormalizePEArm64IlOnly(string path) {
+        const ushort MachineAmd64 = 0x8664;
+        const ushort MachineArm64 = 0xAA64;
+        const ushort Pe32PlusMagic = 0x020B;
+        const uint ComImageFlagsIlOnly = 0x00000001;
+        const uint ComImageFlags32BitMask = 0x00020002;
+
+        byte[] data = File.ReadAllBytes(path);
+        if (data.Length < 0x40 || data[0] != (byte) 'M' || data[1] != (byte) 'Z')
+            return false;
+
+        int peOff = (int) BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0x3C, 4));
+        if (peOff < 0 || peOff + 24 > data.Length ||
+            data[peOff] != (byte) 'P' || data[peOff + 1] != (byte) 'E' ||
+            data[peOff + 2] != 0 || data[peOff + 3] != 0)
+            return false;
+
+        ushort machine = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(peOff + 4, 2));
+        ushort nsec = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(peOff + 6, 2));
+        ushort optSize = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(peOff + 20, 2));
+        int optOff = peOff + 24;
+        if (optOff + optSize > data.Length || optSize < 2)
+            return false;
+
+        ushort magic = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(optOff, 2));
+        if (machine != MachineAmd64 || magic != Pe32PlusMagic)
+            return false;
+
+        int ddOff = optOff + 112;
+        if (ddOff + 15 * 8 > optOff + optSize)
+            return false;
+
+        uint cliRva = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(ddOff + 14 * 8, 4));
+        uint cliSize = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(ddOff + 14 * 8 + 4, 4));
+        if (cliRva == 0 || cliSize < 20)
+            return false;
+
+        int secOff = optOff + optSize;
+        int cliFileOff = -1;
+        for (int i = 0; i < nsec; i++) {
+            int entry = secOff + i * 40;
+            if (entry + 40 > data.Length)
+                break;
+            uint vsz = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry + 8, 4));
+            uint va = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry + 12, 4));
+            uint rsz = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry + 16, 4));
+            uint raw = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(entry + 20, 4));
+            uint span = Math.Max(vsz, rsz);
+            if (cliRva >= va && cliRva < va + span) {
+                cliFileOff = (int) (raw + (cliRva - va));
+                break;
+            }
+        }
+        if (cliFileOff < 0 || cliFileOff + 20 > data.Length)
+            return false;
+
+        uint corFlags = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(cliFileOff + 16, 4));
+        if ((corFlags & ComImageFlagsIlOnly) == 0)
+            return false;
+
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(peOff + 4, 2), MachineArm64);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(cliFileOff + 16, 4), corFlags & ~ComImageFlags32BitMask);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(optOff + 64, 4), 0);
+
+        string tmpPath = path + ".tmp";
+        File.WriteAllBytes(tmpPath, data);
+        File.Move(tmpPath, path, overwrite: true);
+        Logger.LogLine($"Normalized PE AMD64 -> ARM64: {Path.GetFileName(path)}");
+        return true;
     }
 }

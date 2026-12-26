@@ -6,6 +6,43 @@ using System.Runtime.InteropServices;
 
 namespace MiniInstaller {
     public static partial class Program {
+        private static class NativeSplash {
+            private static bool _initialized;
+            private static unsafe delegate* unmanaged[Cdecl]<byte*, void> _message;
+
+            private static unsafe void EnsureLoaded() {
+                if (_initialized)
+                    return;
+                _initialized = true;
+                if (!Globals.IsHoriz)
+                    return;
+                if (!NativeLibrary.TryLoad("yatsu", typeof(Program).Assembly, null, out nint handle))
+                    return;
+                if (NativeLibrary.TryGetExport(handle, "startup_splash_message", out nint msgPtr))
+                    _message = (delegate* unmanaged[Cdecl]<byte*, void>) msgPtr;
+            }
+
+            public static unsafe void Send(string message) {
+                EnsureLoaded();
+                if (_message == null || string.IsNullOrEmpty(message))
+                    return;
+                nint utf8 = Marshal.StringToCoTaskMemUTF8(message);
+                try {
+                    _message((byte*) utf8);
+                } finally {
+                    Marshal.FreeCoTaskMem(utf8);
+                }
+            }
+
+            public static void Progress(int done, int total, string status) {
+                if (!Globals.IsHoriz)
+                    return;
+                Send($"#progress{done};{total}");
+                if (!string.IsNullOrEmpty(status))
+                    Send($"#status{status}");
+            }
+        }
+
         public static int Main(string[] args) {
             // Forward to MonoModRules
             AppDomain.CurrentDomain.SetData("Everest_IsHeadless", args.Contains("headless"));
@@ -41,8 +78,12 @@ namespace MiniInstaller {
                 if (asm != null)
                     return asm;
 
-                if (Globals.PathUpdate != null)
+                if (Globals.PathUpdate != null) {
+                    string candidate = Path.Combine(Globals.PathGame, asmName.Name + ".dll");
+                    if (File.Exists(candidate))
+                        return Assembly.LoadFrom(candidate);
                     return Assembly.LoadFrom(Path.Combine(Path.GetDirectoryName(Globals.PathUpdate), asmName.Name + ".dll"));
+                }
 
                 return null;
             };
@@ -51,7 +92,11 @@ namespace MiniInstaller {
         }
 
         public static int StandardMode(string[] args) {
-            if (!Init()) return 1;
+            if (!Init()) {
+                if (Globals.IsHoriz)
+                    NativeSplash.Send("#statusCeleste not found");
+                return 1;
+            }
 
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) {
                 if (WindowsElevationRequest.HandlePostElevationBackup(args)) return 0;
@@ -61,17 +106,22 @@ namespace MiniInstaller {
 
             using Logger.DisposableTuple _ = Logger.SetupLogger();
             try {
+                NativeSplash.Progress(0, 7, "Backing up vanilla Celeste...");
                 InGameUpdaterHelper.WaitForGameExit();
                 InGameUpdaterHelper.EnsureGameIsWriteable();
 
                 BackUp.Backup();
 
+                NativeSplash.Progress(1, 7, "Deploying Everest files...");
                 InGameUpdaterHelper.MoveFilesFromUpdate();
 
-                if (Globals.Platform == Globals.InstallPlatform.MacOS && !File.Exists(Path.Combine(Globals.PathGame, "Celeste.png")))
-                    File.Move(Path.Combine(Globals.PathGame, "Celeste-icon.png"), Path.Combine(Globals.PathGame, "Celeste.png"));
-                else
-                    File.Delete(Path.Combine(Globals.PathGame, "Celeste-icon.png"));
+                string iconPath = Path.Combine(Globals.PathGame, "Celeste-icon.png");
+                if (File.Exists(iconPath)) {
+                    if (Globals.Platform == Globals.InstallPlatform.MacOS && !File.Exists(Path.Combine(Globals.PathGame, "Celeste.png")))
+                        File.Move(iconPath, Path.Combine(Globals.PathGame, "Celeste.png"));
+                    else
+                        File.Delete(iconPath);
+                }
 
                 LibAndDepHandling.DeleteSystemLibs();
                 LibAndDepHandling.SetupNativeLibs();
@@ -96,6 +146,7 @@ namespace MiniInstaller {
                 // DepCalls.ConvertToNETCore also converts dependencies; if vanilla is FNA, then the FNA.dll in "orig"
                 // will also be copied to the workspace
                 // (as Backup.Backup applies patch libraries, the FNA.dll in orig will be the copy from "lib-vanilla")
+                NativeSplash.Progress(2, 7, "Converting Celeste and FNA to .NET...");
                 DepCalls.ConvertToNETCore(Path.Combine(Globals.PathOrig, "Celeste.exe"), moddedCeleste);
 
                 // Always bring FNA from "everest-lib"
@@ -105,31 +156,47 @@ namespace MiniInstaller {
                 string everestModDLL = Path.ChangeExtension(Globals.PathCelesteExe, ".Mod.mm.dll");
                 string[] mods = new string[] { Globals.PathEverestLib, everestModDLL };
 
+                NativeSplash.Progress(3, 7, "Patching FNA.dll...");
                 DepCalls.RunMonoMod(moddedFNA, dllPaths: mods); // We need to patch some methods in FNA as well
+                NativeSplash.Progress(4, 7, "Patching Celeste.dll...");
                 DepCalls.RunMonoMod(moddedCeleste, dllPaths: mods);
 
+                NativeSplash.Progress(5, 7, "Generating MMHOOK_Celeste.dll...");
                 DepCalls.RunHookGen(moddedCeleste, moddedCeleste);
                 DepCalls.RunMonoMod(hookGenTempOutput, dllPaths: mods); // We need to fix some MonoMod crimes, so relink it against the legacy MonoMod layer
 
-                string tempEverestXml = Path.Combine(Globals.PathMiniInstallerWorkspace, "Celeste.Mod.mm.xml");
+                string srcEverestXml = Path.ChangeExtension(Globals.PathCelesteExe, ".Mod.mm.xml")!;
+                string srcCelesteXml = Path.ChangeExtension(Globals.PathCelesteExe, ".xml")!;
                 string tempCelesteXml = Path.Combine(Globals.PathMiniInstallerWorkspace, "Celeste.xml");
-                File.Copy(Path.ChangeExtension(Globals.PathCelesteExe, ".Mod.mm.xml")!, tempEverestXml, overwrite: true);
-                File.Copy(Path.ChangeExtension(Globals.PathCelesteExe, ".xml")!, tempCelesteXml, overwrite: true);
-                XmlDoc.CombineXMLDoc(tempEverestXml, tempCelesteXml);
+                bool combineXmlDoc = Globals.Platform != Globals.InstallPlatform.Horiz &&
+                    File.Exists(srcEverestXml) && File.Exists(srcCelesteXml);
+                if (combineXmlDoc) {
+                    string tempEverestXml = Path.Combine(Globals.PathMiniInstallerWorkspace, "Celeste.Mod.mm.xml");
+                    File.Copy(srcEverestXml, tempEverestXml, overwrite: true);
+                    File.Copy(srcCelesteXml, tempCelesteXml, overwrite: true);
+                    XmlDoc.CombineXMLDoc(tempEverestXml, tempCelesteXml);
+                }
 
                 // Everything went well, copy files over, prepare the apphost and clean the workspace
+                NativeSplash.Progress(6, 7, "Finalizing installation...");
                 string hookGenOutput = Path.Combine(Globals.PathGame, "MMHOOK_" + Path.ChangeExtension(Path.GetFileName(Globals.PathCelesteExe), ".dll"));
                 MiscUtil.MoveExecutable(moddedFNA, Path.Combine(Globals.PathGame, "FNA.dll"));
                 MiscUtil.MoveExecutable(hookGenTempOutput, hookGenOutput);
                 MiscUtil.MoveExecutable(moddedCeleste, Globals.PathEverestDLL);
-                File.Copy(tempCelesteXml, Path.ChangeExtension(Globals.PathCelesteExe, ".xml")!, overwrite: true);
+                if (combineXmlDoc)
+                    File.Copy(tempCelesteXml, srcCelesteXml, overwrite: true);
                 LibAndDepHandling.CreateRuntimeConfigFiles(Globals.PathEverestDLL, new string[] { everestModDLL, hookGenOutput });
                 LibAndDepHandling.SetupAppHosts(Globals.PathCelesteExe, Globals.PathEverestDLL, Globals.PathEverestDLL);
 
                 Directory.Delete(Globals.PathMiniInstallerWorkspace, recursive: true);
 
-                // If we're updating, start the game. Otherwise, close the window.
-                if (Globals.PathUpdate != null) {
+                if (Globals.Platform == Globals.InstallPlatform.Horiz) {
+                    if (Directory.Exists(Globals.PathEverestLib))
+                        Directory.Delete(Globals.PathEverestLib, recursive: true);
+                    Logger.LogLine("Everest installed successfully.");
+                    NativeSplash.Progress(7, 7, "Everest installed");
+                } else if (Globals.PathUpdate != null) {
+                    // If we're updating, start the game. Otherwise, close the window.
                     InGameUpdaterHelper.StartGame();
                 }
 
@@ -144,6 +211,8 @@ namespace MiniInstaller {
                 Logger.LogErr("If you need help, please create a new issue on GitHub @ https://github.com/EverestAPI/Everest");
                 Logger.LogErr("or join the #modding_help channel on Discord (invite in the repo).");
                 Logger.LogErr("Make sure to upload your log file.");
+                if (Globals.IsHoriz)
+                    NativeSplash.Send("#statusInstallation failed");
                 return 1;
 
             } finally {
@@ -151,6 +220,11 @@ namespace MiniInstaller {
                 Environment.SetEnvironmentVariable("MONOMOD_DEPDIRS", "");
                 Environment.SetEnvironmentVariable("MONOMOD_MODS", "");
                 Environment.SetEnvironmentVariable("MONOMOD_DEPENDENCY_MISSING_THROW", "");
+                if (Globals.IsHoriz && !string.IsNullOrEmpty(Globals.PathTmp) && Directory.Exists(Globals.PathTmp)) {
+                    try {
+                        Directory.Delete(Globals.PathTmp, recursive: true);
+                    } catch { }
+                }
             }
 
             return 0;

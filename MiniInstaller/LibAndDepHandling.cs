@@ -63,6 +63,35 @@ public static class LibAndDepHandling {
                 MiscUtil.ParseMonoNativeLibConfig(Path.Combine(Globals.PathOrig, "Celeste.exe.config"), "osx", dllMap, "lib{0}.dylib");
                 MiscUtil.ParseMonoNativeLibConfig(Path.Combine(Globals.PathOrig, "FNA.dll.config"), "osx", dllMap, "lib{0}.dylib");
             } break;
+            case Globals.InstallPlatform.Horiz: {
+                string steamworksSrc = Path.Combine(Globals.PathEverestLib, "Steamworks.NET.dll");
+                if (!File.Exists(steamworksSrc))
+                    steamworksSrc = Path.Combine(Globals.PathEverestLib, "lib64-linux", "Steamworks.NET.dll");
+
+                if (File.Exists(steamworksSrc)) {
+                    string steamworksDst = Path.Combine(Globals.PathGame, "Steamworks.NET.dll");
+                    MiscUtil.CopyFileWritable(steamworksSrc, steamworksDst);
+                    MiscUtil.NormalizePEArm64IlOnly(steamworksDst);
+                }
+
+                foreach (string libFile in Globals.WindowsNativeLibFileNames)
+                    File.Delete(Path.Combine(Globals.PathGame, libFile));
+
+                foreach (string libDir in new string[] {
+                    "lib", "lib64", "lib64-linux", "lib64-osx", "lib64-win-x64", "lib64-win-x86",
+                    "osx", "everest-lib64", "runtimes", "EverestSplash", "piton-apphosts"
+                }) {
+                    string fullDir = Path.Combine(Globals.PathGame, libDir);
+                    if (Directory.Exists(fullDir)) {
+                        try {
+                            Directory.Delete(fullDir, recursive: true);
+                        } catch (IOException e) {
+                            Logger.LogLine($"Skipping cleanup of {fullDir}: {e.Message}");
+                        }
+                    }
+                }
+                return;
+            }
             default: return;
         }
 
@@ -137,7 +166,15 @@ public static class LibAndDepHandling {
     }
 
     public static void CopyControllerDB() {
-        File.Copy(Path.Combine(Globals.PathEverestLib, "gamecontrollerdb.txt"), Path.Combine(Globals.PathGame, "gamecontrollerdb.txt"), overwrite: true);
+        string src = Path.Combine(Globals.PathEverestLib, "gamecontrollerdb.txt");
+        string dst = Path.Combine(Globals.PathGame, "gamecontrollerdb.txt");
+        if (Globals.Platform == Globals.InstallPlatform.Horiz) {
+            if (!File.Exists(src))
+                return;
+            MiscUtil.CopyFileWritable(src, dst);
+        } else {
+            File.Copy(src, dst, overwrite: true);
+        }
         Logger.LogLine("Copied gamecontrollerdb.txt");
     }
 
@@ -156,7 +193,7 @@ public static class LibAndDepHandling {
             throw new Exception($"Invalid target .NET version! - '{netVer}'");
 
         //.runtimeconfig.json
-        using (FileStream fs = File.OpenWrite(Path.ChangeExtension(execAsm, ".runtimeconfig.json")))
+        using (FileStream fs = File.Create(Path.ChangeExtension(execAsm, ".runtimeconfig.json")))
         using (Utf8JsonWriter writer = new Utf8JsonWriter(fs, new JsonWriterOptions() { Indented = true })) {
             writer.WriteStartObject();
             writer.WriteStartObject("runtimeOptions");
@@ -189,7 +226,7 @@ public static class LibAndDepHandling {
         foreach (string dep in manualDeps)
             DiscoverAssemblies(dep);
 
-        using (FileStream fs = File.OpenWrite(Path.ChangeExtension(execAsm, ".deps.json")))
+        using (FileStream fs = File.Create(Path.ChangeExtension(execAsm, ".deps.json")))
         using (Utf8JsonWriter writer = new Utf8JsonWriter(fs, new JsonWriterOptions() { Indented = true })) {
             writer.WriteStartObject();
 
@@ -278,6 +315,12 @@ public static class LibAndDepHandling {
                 File.CreateSymbolicLink(Path.Combine(Globals.PathOSXExecDir, Path.GetFileNameWithoutExtension(appExe)),
                                         Path.GetRelativePath(Globals.PathOSXExecDir, Path.ChangeExtension(appExe, null)));
                 File.Delete(Globals.PathCelesteExe);
+            } break;
+            case Globals.InstallPlatform.Horiz: {
+                File.Delete(Path.ChangeExtension(appExe, null));
+                File.Delete(Globals.PathCelesteExe);
+                foreach (string dll in Directory.GetFiles(Globals.PathGame, "*.dll"))
+                    MiscUtil.NormalizePEArm64IlOnly(dll);
             } break;
         }
     }

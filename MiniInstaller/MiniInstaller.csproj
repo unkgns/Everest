@@ -8,6 +8,7 @@
     <OutputType>Exe</OutputType>
     <LangVersion>11</LangVersion>
     <UseAppHost>false</UseAppHost> <!-- MiniInstaller will create its own AppHosts -->
+    <ShouldIncludeAppHosts Condition="'$(ShouldIncludeAppHosts)' == ''">true</ShouldIncludeAppHosts>
   </PropertyGroup>
 
   <ItemGroup>
@@ -22,7 +23,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.HostModel" Version="3.1.16" />
 
-    <Content Include="..\lib-ext\piton-runtime.yaml" TargetPath="piton-runtime.yaml" CopyToOutputDirectory="always" CopyToPublishDirectory="always" />
+    <Content Include="..\lib-ext\piton-runtime.yaml" TargetPath="piton-runtime.yaml" CopyToOutputDirectory="always" CopyToPublishDirectory="always" Condition="'$(ShouldIncludeAppHosts)' == 'true'" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -33,7 +34,7 @@
   </PropertyGroup>
 
   <!-- Include AppHosts in the build (so that MiniInstaller can bind them for the Celeste executable) -->
-  <ItemGroup>
+  <ItemGroup Condition="'$(ShouldIncludeAppHosts)' == 'true'">
     <Content Include="$(AppHost_win-x86)" TargetPath="piton-apphosts\win.x86.exe" CopyToOutputDirectory="always" />
     <Content Include="$(AppHost_win-x64)" TargetPath="piton-apphosts\win.x64.exe" CopyToOutputDirectory="always" />
     <Content Include="$(AppHost_linux-x64)" TargetPath="piton-apphosts\linux" CopyToOutputDirectory="always" />
@@ -41,7 +42,7 @@
   </ItemGroup>
 
   <!-- Bind AppHosts for MiniInstaller itself -->
-  <Target Name="IncludeAppHosts" BeforeTargets="AssignTargetPaths">
+  <Target Name="IncludeAppHosts" BeforeTargets="AssignTargetPaths" Condition="'$(ShouldIncludeAppHosts)' == 'true'">
     <PropertyGroup>
       <AppHostIntermediatePath_win-x86>$(IntermediateOutputPath)\MiniInstaller-win.exe</AppHostIntermediatePath_win-x86>
       <AppHostIntermediatePath_win-x64>$(IntermediateOutputPath)\MiniInstaller-win64.exe</AppHostIntermediatePath_win-x64>
@@ -57,7 +58,7 @@
     </ItemGroup>
   </Target>
 
-  <Target Name="BindAppHosts" AfterTargets="CoreCompile" DependsOnTargets="IncludeAppHosts">
+  <Target Name="BindAppHosts" AfterTargets="CoreCompile" DependsOnTargets="IncludeAppHosts" Condition="'$(ShouldIncludeAppHosts)' == 'true'">
     <Message Importance="High" Text="Binding MiniInstaller AppHosts..." />
 
     <CreateAppHost AppHostSourcePath="$(AppHost_win-x86)" AppHostDestinationPath="$(AppHostIntermediatePath_win-x86)" AppBinaryName="$(AssemblyName)$(TargetExt)" IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')" />

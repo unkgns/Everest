@@ -13,6 +13,8 @@ public static class Globals {
         "System.Drawing.Common.dll", "System.Security.Permissions.dll", "System.Windows.Extensions.dll"
     });
     
+    public static bool IsHoriz => Environment.GetEnvironmentVariable("YATSU_HORIZ") == "1";
+
     public static string PathUpdate;
     public static string PathGame;
     public static string PathOSXExecDir;
@@ -24,22 +26,51 @@ public static class Globals {
     public static string PathTmp;
     public static string PathMiniInstallerWorkspace;
 
+    private static bool HasCelesteFiles(string dir) {
+        return Directory.Exists(dir) && (
+            File.Exists(Path.Combine(dir, "Celeste.exe")) ||
+            File.Exists(Path.Combine(dir, "Celeste.dll")) ||
+            File.Exists(Path.Combine(dir, "orig", "Celeste.exe"))
+        );
+    }
+
     public static bool SetupPaths() {
         PathGame = Directory.GetCurrentDirectory();
         Console.WriteLine(PathGame);
         PathMiniInstallerWorkspace = Path.Combine(PathGame, "MiniInstallerWorkspace");
 
-        if (Path.GetFileName(PathGame) == "everest-update" && (
+        string normalizedPathGame = PathGame.Replace('\\', '/');
+        string envGameDir = Environment.GetEnvironmentVariable("MINIINSTALLER_GAME_DIR");
+        if (IsHoriz && (normalizedPathGame.StartsWith("/romfs/", StringComparison.Ordinal) ||
+                        !string.IsNullOrEmpty(envGameDir) ||
+                        !HasCelesteFiles(PathGame))) {
+            PathUpdate = PathGame;
+            string baseDir = Environment.GetEnvironmentVariable("YATSU_BASE_DIR") ?? "/switch/everest";
+            if (!string.IsNullOrEmpty(envGameDir)) {
+                PathGame = Path.IsPathRooted(envGameDir) ? envGameDir : Path.Combine(baseDir, envGameDir);
+            } else {
+                PathGame = Path.Combine(baseDir, "game");
+            }
+            if (!Directory.Exists(PathGame)) {
+                Logger.LogErr($"Target game directory not found: {PathGame}");
+                return false;
+            }
+            Directory.SetCurrentDirectory(PathGame);
+            PathMiniInstallerWorkspace = Path.Combine(PathGame, "MiniInstallerWorkspace");
+        } else if (Path.GetFileName(PathGame) == "everest-update" && (
                 File.Exists(Path.Combine(Path.GetDirectoryName(PathGame), "Celeste.exe")) ||
                 File.Exists(Path.Combine(Path.GetDirectoryName(PathGame), "Celeste.dll"))
             )) {
             // We're updating Everest via the in-game installler.
             PathUpdate = PathGame;
             PathGame = Path.GetDirectoryName(PathUpdate);
+            PathMiniInstallerWorkspace = Path.Combine(PathGame, "MiniInstallerWorkspace");
         }
 
         PathCelesteExe = Path.Combine(PathGame, "Celeste.exe");
-        if (!File.Exists(PathCelesteExe) && !File.Exists(Path.ChangeExtension(PathCelesteExe, ".dll"))) {
+        if (!File.Exists(PathCelesteExe) &&
+            !File.Exists(Path.ChangeExtension(PathCelesteExe, ".dll")) &&
+            !File.Exists(Path.Combine(PathGame, "orig", "Celeste.exe"))) {
             Logger.LogErr("Celeste.exe not found!");
             Logger.LogErr("Did you extract the .zip into the same place as Celeste?");
             return false;
@@ -65,19 +96,28 @@ public static class Globals {
             if (!Directory.Exists(PathOSXExecDir)) PathOSXExecDir = null;
         }
 
-        PathTmp = Directory.CreateTempSubdirectory("Everest_MiniInstaller").FullName;
+        if (IsHoriz) {
+            PathTmp = Path.Combine(PathGame, "MiniInstallerTmp");
+            if (Directory.Exists(PathTmp))
+                Directory.Delete(PathTmp, recursive: true);
+            Directory.CreateDirectory(PathTmp);
+        } else {
+            PathTmp = Directory.CreateTempSubdirectory("Everest_MiniInstaller").FullName;
+        }
 
         return true;
     }
 
     public enum InstallPlatform {
-        Windows, Linux, MacOS
+        Windows, Linux, MacOS, Horiz
     }
 
     public static InstallPlatform Platform;
     public static void DetermineInstallPlatform() {
         if (Environment.GetEnvironmentVariable("MINIINSTALLER_PLATFORM") is string platformEnv && !string.IsNullOrEmpty(platformEnv))
             Platform = Enum.Parse<InstallPlatform>(platformEnv, true);
+        else if (IsHoriz)
+            Platform = InstallPlatform.Horiz;
         else {
             // We can't use RuntimeInformation because of wine
             if (PathOSXExecDir != null)
